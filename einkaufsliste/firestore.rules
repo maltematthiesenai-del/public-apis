@@ -39,6 +39,10 @@ service cloud.firestore {
       match /items/{id} {
         allow read, write: if isMember();
       }
+      // Calendar entries: everyone with access adds, ticks off and edits them.
+      match /events/{id} {
+        allow read, write: if isMember();
+      }
       // Learned items and offers: everyone adds, only the admin deletes.
       match /history/{id} {
         allow read, create, update: if isMember();
@@ -61,6 +65,9 @@ service cloud.firestore {
         allow write: if isAdmin() || (isMember() && request.auth.uid == uid);
       }
     }
+
+    // serverState (reminder keys, what was sent) has no rule: only the
+    // reminder service with its service account can reach it.
 
     // Personal settings (light/dark), private to each account.
     match /users/{uid} {

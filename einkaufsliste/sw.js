@@ -6,7 +6,7 @@
 
    Bump CACHE whenever a file changes. */
 
-var CACHE = 'einkaufsliste-v3';
+var CACHE = 'einkaufsliste-v4';
 var NET_TIMEOUT = 3500;
 
 var ASSETS = [
@@ -77,5 +77,32 @@ self.addEventListener('fetch', function (event) {
         if (!done) { done = true; resolve(hit || Response.error()); }
       });
     });
+  }));
+});
+
+// Reminders pushed by the server (see server/notify.mjs): {title, body, tag, url}.
+self.addEventListener('push', function (event) {
+  var d = {};
+  try { d = event.data ? event.data.json() : {}; } catch (e) { d = { body: event.data ? event.data.text() : '' }; }
+  event.waitUntil(self.registration.showNotification(d.title || 'Einkaufszettel', {
+    body: d.body || '',
+    tag: d.tag || undefined,
+    icon: 'icons/icon-192.png',
+    badge: 'icons/icon-192.png',
+    data: { url: d.url || './#kalender' }
+  }));
+});
+
+self.addEventListener('notificationclick', function (event) {
+  event.notification.close();
+  var url = new URL((event.notification.data && event.notification.data.url) || './', self.registration.scope).href;
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].url.indexOf(self.registration.scope) === 0 && 'focus' in list[i]) {
+        list[i].postMessage({ type: 'open', url: url });
+        return list[i].focus();
+      }
+    }
+    return self.clients.openWindow(url);
   }));
 });

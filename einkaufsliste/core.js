@@ -154,9 +154,101 @@ function offersFor(item, offers) {
 }
 function activeOffers(offers) { return offers.filter(function (o) { return o._state !== 'expired'; }); }
 
+/* ---------- Calendar ---------- */
+
+// Kinds of entries in the household calendar.
+var KINDS = [
+  { id: 'einkauf', name: 'Einkaufen' },
+  { id: 'putzen', name: 'Putzen' },
+  { id: 'muell', name: 'Müll' },
+  { id: 'sonst', name: 'Sonstiges' }
+];
+var KIND_BY_ID = {};
+KINDS.forEach(function (k) { KIND_BY_ID[k.id] = k; });
+var WEEKDAYS = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
+var WEEKDAYS_SHORT = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+
+// Dates are local calendar days as "YYYY-MM-DD"; noon avoids DST edges.
+function parseIso(iso) {
+  var p = String(iso).split('-');
+  return new Date(+p[0], +p[1] - 1, +p[2], 12);
+}
+function isoOf(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function isoWeekday(iso) { return ((parseIso(iso).getDay() + 6) % 7) + 1; }
+function daysBetween(a, b) { return Math.round((parseIso(b) - parseIso(a)) / 86400000); }
+function mondayOf(iso) { return addDays(iso, 1 - isoWeekday(iso)); }
+function daysInMonth(y, m) { return new Date(y, m + 1, 0).getDate(); }
+
+// Does a calendar entry fall on this day? repeat = {freq: none|daily|weekly|monthly,
+// interval, days: [1..7] for weekly (Monday = 1), until}. skip = {iso: true}.
+function occursOn(ev, iso) {
+  if (!ev || !ev.date || iso < ev.date) return false;
+  var r = ev.repeat || {};
+  if (r.until && iso > r.until) return false;
+  if (ev.skip && ev.skip[iso]) return false;
+  var n = Math.max(1, parseInt(r.interval, 10) || 1);
+  switch (r.freq) {
+    case 'daily':
+      return daysBetween(ev.date, iso) % n === 0;
+    case 'weekly': {
+      var days = r.days && r.days.length ? r.days : [isoWeekday(ev.date)];
+      if (days.indexOf(isoWeekday(iso)) < 0) return false;
+      return (daysBetween(mondayOf(ev.date), mondayOf(iso)) / 7) % n === 0;
+    }
+    case 'monthly': {
+      var s = parseIso(ev.date), d = parseIso(iso);
+      var months = (d.getFullYear() - s.getFullYear()) * 12 + d.getMonth() - s.getMonth();
+      if (months % n !== 0) return false;
+      // The 31st falls on the last day in shorter months.
+      return d.getDate() === Math.min(s.getDate(), daysInMonth(d.getFullYear(), d.getMonth()));
+    }
+    default:
+      return iso === ev.date;
+  }
+}
+
+// All days in [fromIso, toIso] on which the entry falls.
+function occurrences(ev, fromIso, toIso) {
+  var out = [];
+  if (!ev || !ev.date) return out;
+  var r = ev.repeat || {};
+  var start = ev.date > fromIso ? ev.date : fromIso;
+  var end = r.until && r.until < toIso ? r.until : toIso;
+  if (!r.freq || r.freq === 'none') return ev.date >= fromIso && ev.date <= toIso && occursOn(ev, ev.date) ? [ev.date] : out;
+  for (var d = start; d <= end; d = addDays(d, 1)) if (occursOn(ev, d)) out.push(d);
+  return out;
+}
+
+var WEEKDAY_ADVERBS = ['montags', 'dienstags', 'mittwochs', 'donnerstags', 'freitags', 'samstags', 'sonntags'];
+// "Jeden Sonntag", "Alle 2 Wochen dienstags", "Jeden Monat am 15." …
+function describeRepeat(ev) {
+  var r = (ev && ev.repeat) || {};
+  var n = Math.max(1, parseInt(r.interval, 10) || 1);
+  var text = '';
+  if (r.freq === 'daily') text = n === 1 ? 'Täglich' : 'Alle ' + n + ' Tage';
+  else if (r.freq === 'weekly') {
+    var days = (r.days && r.days.length ? r.days : [isoWeekday(ev.date)]).slice().sort();
+    if (days.length === 7 && n === 1) text = 'Täglich';
+    else if (days.length === 1) text = n === 1 ? 'Jeden ' + WEEKDAYS[days[0] - 1] : 'Alle ' + n + ' Wochen ' + WEEKDAY_ADVERBS[days[0] - 1];
+    else {
+      var list = days.map(function (d) { return WEEKDAYS_SHORT[d - 1]; }).join(', ');
+      text = n === 1 ? 'Jeden ' + list : 'Alle ' + n + ' Wochen ' + list;
+    }
+  } else if (r.freq === 'monthly') {
+    var day = parseIso(ev.date).getDate();
+    text = (n === 1 ? 'Jeden Monat' : 'Alle ' + n + ' Monate') + ' am ' + day + '.';
+  }
+  if (text && r.until) text += ' bis ' + parseIso(r.until).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  return text;
+}
+
 export {
   MARKETS, OFFER_MARKETS, CATS, CAT_BY_ID, DEFAULT_ORDER, UNITS,
   euro, numFmt, esc, fold, stem, headMatch, words, slug, today, addDays, fmtDay, ago,
   parseNum, fmtQty, cap, mk, parseEntry, guessCat,
-  offerState, prepOffer, itemMatches, offersFor, activeOffers
+  offerState, prepOffer, itemMatches, offersFor, activeOffers,
+  KINDS, KIND_BY_ID, WEEKDAYS, WEEKDAYS_SHORT, parseIso, isoOf, isoWeekday, daysBetween,
+  occursOn, occurrences, describeRepeat
 };

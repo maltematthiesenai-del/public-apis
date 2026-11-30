@@ -99,6 +99,11 @@ function createDemoStore() {
       c: { listId: 'lidl', name: 'Brötchen', qty: 6, unit: '', category: 'brot', note: 'Körner', done: false, addedBy: 'demo-p', createdAt: now - 600e3 },
       d: { listId: 'lidl', name: 'Kaffee', qty: null, unit: '', category: 'vorrat', note: '', done: true, addedBy: 'demo-me', doneBy: 'demo-p', doneAt: now - 300e3, createdAt: now - 7200e3 }
     },
+    events: {
+      e1: { title: 'Bad putzen', kind: 'putzen', date: '2026-11-01', time: '', repeat: { freq: 'weekly', interval: 1, days: [7] }, remind: true, done: {}, skip: {}, createdBy: 'demo-p', createdAt: now },
+      e2: { title: 'Restmüll', kind: 'muell', date: '2026-11-03', time: '', repeat: { freq: 'weekly', interval: 2, days: [2] }, remind: true, done: {}, skip: {}, createdBy: 'demo-me', createdAt: now },
+      e3: { title: 'Einkaufen', kind: 'einkauf', date: '2026-11-07', time: '10:00', repeat: { freq: 'weekly', interval: 1, days: [6] }, listId: 'lidl', remind: true, done: {}, skip: {}, createdBy: 'demo-me', createdAt: now }
+    },
     offers: {
       o1: { market: 'lidl', title: 'Frische Vollmilch 3,5 % (Beispiel)', price: 0.99, oldPrice: 1.19, size: '1 l', validTo: null, keywords: ['milch'] }
     }
@@ -126,8 +131,16 @@ function createDemoStore() {
     newId() { return 'd' + (++n) + '-' + Date.now().toString(36); },
     async set(c, id, d) { coll(c)[id] = JSON.parse(JSON.stringify(d)); emit(c); },
     async update(c, id, d) {
-      if (!coll(c)[id]) throw { code: 'not-found' };
-      Object.assign(coll(c)[id], JSON.parse(JSON.stringify(d))); emit(c);
+      const docData = coll(c)[id];
+      if (!docData) throw { code: 'not-found' };
+      // "done.2026-12-06" updates one key of a map, as in Firestore.
+      Object.keys(d).forEach((k) => {
+        const parts = k.split('.');
+        let o = docData;
+        parts.slice(0, -1).forEach((part) => { o = o[part] = o[part] && typeof o[part] === 'object' ? o[part] : {}; });
+        o[parts[parts.length - 1]] = JSON.parse(JSON.stringify(d[k]));
+      });
+      emit(c);
     },
     async remove(c, id) { delete coll(c)[id]; emit(c); },
     async batch(ops) {
