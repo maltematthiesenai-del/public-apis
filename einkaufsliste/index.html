@@ -119,6 +119,18 @@
     </details>
   </section>
 
+  <section id="view-calendar" class="wrap" aria-label="Kalender" hidden>
+    <div class="calhead">
+      <button class="iconbtn" type="button" data-cal-nav="-1" aria-label="Vorheriger Monat">‹</button>
+      <h2 id="calMonth"></h2>
+      <button class="iconbtn" type="button" data-cal-nav="1" aria-label="Nächster Monat">›</button>
+      <button class="btn" type="button" data-act="cal-today">Heute</button>
+    </div>
+    <div class="calgrid" id="calGrid"></div>
+    <button class="btn primary" type="button" data-act="ev-new">+ Termin eintragen</button>
+    <div id="calBody" style="display:grid;gap:16px"></div>
+  </section>
+
   <section id="view-settings" class="wrap" aria-label="Einstellungen" hidden>
     <h2 style="font-size:26px">Einstellungen</h2>
     <div class="card">
@@ -157,6 +169,11 @@
     <button class="tab" data-view="list" aria-current="page" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2"/></svg>
       Liste
+    </button>
+    <button class="tab" data-view="calendar" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/><path d="m8.5 15 2.2 2.2 4.8-4.7"/></svg>
+      Kalender
+      <span class="badge" id="calBadge" hidden></span>
     </button>
     <button class="tab" data-view="offers" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>
@@ -211,6 +228,73 @@
     <div class="actions">
       <button class="btn" id="nlCancel" type="button">Abbrechen</button>
       <button class="btn primary" id="nlCreate" type="button">Anlegen</button>
+    </div>
+  </div>
+</div>
+<div class="sheet" id="evSheet" role="dialog" aria-modal="true" aria-labelledby="evTitleH" hidden>
+  <div class="wrap">
+    <div class="grab"></div>
+    <h2 id="evTitleH">Neuer Termin</h2>
+    <div class="presets" id="evPresets">
+      <button type="button" class="chip" data-preset="Einkaufen|einkauf">Einkaufen</button>
+      <button type="button" class="chip" data-preset="Bad putzen|putzen">Bad putzen</button>
+      <button type="button" class="chip" data-preset="Küche putzen|putzen">Küche putzen</button>
+      <button type="button" class="chip" data-preset="Staubsaugen|putzen">Staubsaugen</button>
+      <button type="button" class="chip" data-preset="Restmüll|muell">Restmüll</button>
+      <button type="button" class="chip" data-preset="Biomüll|muell">Biomüll</button>
+      <button type="button" class="chip" data-preset="Papiermüll|muell">Papiermüll</button>
+      <button type="button" class="chip" data-preset="Gelber Sack|muell">Gelber Sack</button>
+    </div>
+    <div class="field"><label for="evTitle">Was?</label><input id="evTitle" type="text" maxlength="60" placeholder="z. B. Bad putzen"></div>
+    <div class="field">
+      <span class="lbl">Art</span>
+      <div class="segctl four" role="group" aria-label="Art">
+        <button type="button" data-kind="einkauf">Einkaufen</button>
+        <button type="button" data-kind="putzen">Putzen</button>
+        <button type="button" data-kind="muell">Müll</button>
+        <button type="button" data-kind="sonst">Sonstiges</button>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="field"><label for="evDate">Datum</label><input id="evDate" type="date" required></div>
+      <div class="field"><label for="evTime">Uhrzeit (optional)</label><input id="evTime" type="time"></div>
+    </div>
+    <div class="grid2">
+      <div class="field"><label for="evFreq">Wiederholen</label>
+        <select id="evFreq">
+          <option value="none">Nie</option>
+          <option value="daily">Täglich</option>
+          <option value="weekly">Wöchentlich</option>
+          <option value="monthly">Monatlich</option>
+        </select>
+      </div>
+      <div class="field" id="evIntervalRow"><label for="evInterval" id="evIntervalLbl">Alle … Wochen</label><input id="evInterval" type="number" min="1" max="52" inputmode="numeric" value="1"></div>
+    </div>
+    <div class="field" id="evDaysRow">
+      <span class="lbl">An diesen Tagen</span>
+      <div class="wdpick" role="group" aria-label="Wochentage">
+        <button type="button" data-wd="1">Mo</button><button type="button" data-wd="2">Di</button><button type="button" data-wd="3">Mi</button><button type="button" data-wd="4">Do</button><button type="button" data-wd="5">Fr</button><button type="button" data-wd="6">Sa</button><button type="button" data-wd="7">So</button>
+      </div>
+    </div>
+    <div class="field" id="evUntilRow"><label for="evUntil">Endet am (optional)</label><input id="evUntil" type="date"></div>
+    <p class="status" id="evRepeatText" style="margin:0"></p>
+    <div class="field" id="evListRow"><label for="evList">Zur Einkaufsliste</label><select id="evList"></select></div>
+    <div class="field">
+      <span class="lbl">Wer sieht den Termin?</span>
+      <div class="segctl two" role="group" aria-label="Wer sieht den Termin?">
+        <button type="button" data-evvis="shared">Alle mit Zugang</button>
+        <button type="button" data-evvis="private">Nur ich</button>
+      </div>
+    </div>
+    <label class="switchrow"><input type="checkbox" id="evRemind" checked> <span>Erinnern: am Vortag ab 18 Uhr und am Tag selbst ab 7 Uhr</span></label>
+    <div class="audit" id="evAudit"></div>
+    <div class="actions" id="evSkipRow" hidden>
+      <button class="btn" id="evSkip" type="button" style="flex:1">Nur diesen Tag auslassen</button>
+    </div>
+    <div class="actions">
+      <button class="btn danger" id="evDelete" type="button">Löschen</button>
+      <button class="btn" id="evCancel" type="button">Abbrechen</button>
+      <button class="btn primary" id="evSave" type="button">Speichern</button>
     </div>
   </div>
 </div>

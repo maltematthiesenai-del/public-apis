@@ -6,11 +6,12 @@ import { createStore } from './store.js';
 import {
   MARKETS, OFFER_MARKETS, CATS, CAT_BY_ID, DEFAULT_ORDER, UNITS,
   euro, esc, fold, slug, today, fmtDay, ago, parseNum, fmtQty, cap, mk,
-  parseEntry, guessCat, prepOffer, offersFor as matchOffers, activeOffers as liveOffers
+  parseEntry, guessCat, prepOffer, offersFor as matchOffers, activeOffers as liveOffers,
+  addDays, KIND_BY_ID, WEEKDAYS_SHORT, parseIso, isoOf, isoWeekday, occursOn, occurrences, describeRepeat
 } from './core.js';
 
 // Shown under Einstellungen → App; bump together with CACHE in sw.js.
-const APP_VERSION = '2026-11-01.3';
+const APP_VERSION = '2026-11-30.1';
 const OFFER_MODEL = 'claude-opus-5-5';
 const PERSON_COLORS = ['#0B7A5C', '#B5527A', '#3D6FD8', '#C26A1B', '#7A55C7', '#1F8A9E'];
 
@@ -18,8 +19,8 @@ const S = {
   store: null, me: null, started: false,
   canWrite: true, isAdmin: false, live: false, pending: false, loaded: false,
   access: { emails: [] },
-  shared: { lists: [], items: [] }, priv: { lists: [], items: [] },
-  lists: [], items: [], history: [], offers: [], offersMeta: null, members: {},
+  shared: { lists: [], items: [], events: [] }, priv: { lists: [], items: [], events: [] },
+  lists: [], items: [], events: [], cal: { month: today().slice(0, 7), sel: today() }, evEdit: null, push: null, pushOn: false, history: [], offers: [], offersMeta: null, members: {},
   histMap: new Map(),
   listId: null, view: 'list', offerFilter: 'match',
   editing: null, importPreview: null, importMarket: null, authMode: 'signin',
@@ -93,6 +94,7 @@ function mergeData() {
   const byOrder = (a, b) => (a.order || 0) - (b.order || 0) || (a.createdAt || 0) - (b.createdAt || 0);
   S.lists = S.shared.lists.slice().sort(byOrder).concat(S.priv.lists.slice().sort(byOrder));
   S.items = S.shared.items.concat(S.priv.items);
+  S.events = S.shared.events.concat(S.priv.events);
 }
 function histId(key) { return slug(key).slice(0, 150); }
 
@@ -409,6 +411,8 @@ function renderSettings() {
   if (S.isAdmin) html += renderAccessCard();
 
   const admin = S.canWrite && S.isAdmin;
+  html += renderPushCard();
+
   html += '<div class="card"><h2>Listen</h2><p class="status" style="margin:0">' +
     (admin ? 'Private Listen (' + LOCK + ') sieht nur, wer sie angelegt hat. Auch du als Admin siehst die privaten Listen anderer nicht.' : 'Gemeinsame Listen ändert der Admin. Deine privaten Listen (' + LOCK + ') siehst nur du.') + '</p><div class="lists-edit">';
   S.lists.forEach((l, idx) => {
@@ -455,13 +459,15 @@ function render() {
     renderSync();
     renderChips();
     renderOfferBadge();
+    renderCalBadge();
     if (S.view === 'list') renderList();
+    if (S.view === 'calendar') renderCalendar();
     if (S.view === 'offers') renderOffers();
     if (S.view === 'settings') renderSettings();
   });
 }
 
-const APP_VIEWS = ['list', 'offers', 'settings'];
+const APP_VIEWS = ['list', 'calendar', 'offers', 'settings'];
 const ALL_VIEWS = APP_VIEWS.concat(['auth', 'verify', 'gate']);
 function showOnly(v) {
   ALL_VIEWS.forEach((n) => { $('#view-' + n).hidden = n !== v; });
@@ -472,6 +478,7 @@ function showOnly(v) {
 }
 function setView(v) {
   S.view = v;
+  if (v === 'settings') refreshPush();
   showOnly(v);
   document.querySelectorAll('.tab').forEach((t) => {
     if (t.getAttribute('data-view') === v) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current');
@@ -506,7 +513,7 @@ function openSheet(id) {
 function closeSheet() {
   S.editing = null;
   $('#sheet').hidden = true;
-  $('#backdrop').hidden = true;
+  if ($('#newListSheet').hidden && $('#evSheet').hidden) $('#backdrop').hidden = true;
   const del = $('#eDelete');
   if (del.classList.contains('armed')) { del.classList.remove('armed'); del.textContent = del.dataset.label; }
 }
@@ -559,7 +566,7 @@ function openNewList() {
 }
 function closeNewList() {
   $('#newListSheet').hidden = true;
-  if ($('#sheet').hidden) $('#backdrop').hidden = true;
+  if ($('#sheet').hidden && $('#evSheet').hidden) $('#backdrop').hidden = true;
 }
 function submitNewList() {
   const name = $('#nlName').value.trim().slice(0, 40);
@@ -569,6 +576,295 @@ function submitNewList() {
   closeNewList();
   setView('list');
   toast(priv ? 'Private Liste „' + name + '“ angelegt.' : 'Liste „' + name + '“ angelegt.');
+}
+
+/* ---------- Calendar ---------- */
+
+const dayLong = new Intl.DateTimeFormat('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
+const dayShort = new Intl.DateTimeFormat('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' });
+const monthFmt = new Intl.DateTimeFormat('de-DE', { month: 'long', year: 'numeric' });
+
+function evColl(ev) { return ev && ev._priv ? privColl('events') : 'events'; }
+function kindOf(ev) { return KIND_BY_ID[ev.kind] ? ev.kind : 'sonst'; }
+function isDone(ev, iso) { return Boolean(ev.done && ev.done[iso]); }
+const byTime = (a, b) => (a.time || '99').localeCompare(b.time || '99') || String(a.title).localeCompare(String(b.title), 'de');
+function eventsOn(iso) { return S.events.filter((ev) => occursOn(ev, iso)).sort(byTime); }
+function dayLabel(iso) {
+  const t = today();
+  const long = dayLong.format(parseIso(iso));
+  if (iso === t) return 'Heute · ' + long;
+  if (iso === addDays(t, 1)) return 'Morgen · ' + long;
+  if (iso === addDays(t, -1)) return 'Gestern · ' + long;
+  return long;
+}
+
+function evRow(ev, iso, withDate) {
+  const done = isDone(ev, iso);
+  const k = kindOf(ev);
+  const meta = ['<span class="kind" style="--k:var(--k-' + k + ')">' + esc(KIND_BY_ID[k].name) + '</span>'];
+  if (withDate) meta.push('<span>' + esc(dayShort.format(parseIso(iso))) + '</span>');
+  const rep = describeRepeat(ev);
+  if (rep) meta.push('<span>↻ ' + esc(rep) + '</span>');
+  if (ev._priv) meta.push('<span>' + LOCK + ' privat</span>');
+  if (done) meta.push('<span>erledigt von ' + esc(person(ev.done[iso]).name) + '</span>');
+  const list = k === 'einkauf' && ev.listId ? listById(ev.listId) : null;
+  return '<li class="item evrow' + (done ? ' done' : '') + '" style="--k:var(--k-' + k + ')" data-ev="' + esc(ev.id) + '" data-day="' + iso + '">' +
+    '<button type="button" class="check" data-act="ev-toggle" aria-label="' + esc(ev.title) + (done ? ' wieder öffnen' : ' abhaken') + '"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span></button>' +
+    '<button type="button" class="ibody" data-act="ev-edit">' +
+    '<span class="line1">' + (ev.time ? '<span class="qty">' + esc(ev.time) + '</span>' : '') + '<span class="iname">' + esc(ev.title) + '</span></span>' +
+    '<span class="imeta">' + meta.join('') + '</span></button>' +
+    (list ? '<button type="button" class="linkbtn side" data-open-list="' + esc(list.id) + '">' + esc(list.name) + ' ›</button>' : '') +
+    '</li>';
+}
+function evSection(title, rows, cls) {
+  return '<section class="group"><h3' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(title) + '<span class="num">' + rows.length + '</span></h3><ul class="items">' +
+    rows.map((r) => evRow(r[0], r[1], r[2])).join('') + '</ul></section>';
+}
+
+function renderCalendar() {
+  const t = today();
+  const first = S.cal.month + '-01';
+  const y = +S.cal.month.slice(0, 4), m = +S.cal.month.slice(5, 7);
+  const last = isoOf(new Date(y, m, 0, 12));
+  const gridStart = addDays(first, 1 - isoWeekday(first));
+  const gridEnd = addDays(last, 7 - isoWeekday(last));
+  const byDay = {};
+  S.events.forEach((ev) => occurrences(ev, gridStart, gridEnd).forEach((d) => { (byDay[d] = byDay[d] || []).push(ev); }));
+  $('#calMonth').textContent = monthFmt.format(parseIso(first));
+  let grid = WEEKDAYS_SHORT.map((w) => '<div class="calwd">' + w + '</div>').join('');
+  for (let d = gridStart; d <= gridEnd; d = addDays(d, 1)) {
+    const evs = (byDay[d] || []).slice().sort(byTime);
+    const cls = 'calday' + (d.slice(0, 7) !== S.cal.month ? ' out' : '') + (d === t ? ' today' : '');
+    grid += '<button type="button" class="' + cls + '" data-cal-day="' + d + '" aria-pressed="' + (d === S.cal.sel) + '" aria-label="' +
+      esc(dayLong.format(parseIso(d)) + (evs.length ? ', ' + evs.length + (evs.length === 1 ? ' Termin' : ' Termine') : '')) + '">' +
+      '<span class="n">' + parseIso(d).getDate() + '</span><span class="dots">' +
+      evs.slice(0, 3).map((ev) => '<i class="' + (isDone(ev, d) ? 'ok' : '') + '" style="--k:var(--k-' + kindOf(ev) + ')"></i>').join('') + '</span></button>';
+  }
+  $('#calGrid').innerHTML = grid;
+
+  const body = $('#calBody');
+  if (!S.loaded) { body.innerHTML = '<div class="empty"><p>Termine werden geladen …</p></div>'; return; }
+  let html = '';
+  // Undone entries of the last two weeks, shown with today only.
+  if (S.cal.sel === t) {
+    const open = [];
+    for (let d = addDays(t, -14); d < t; d = addDays(d, 1)) {
+      S.events.forEach((ev) => { if (occursOn(ev, d) && !isDone(ev, d)) open.push([ev, d, true]); });
+    }
+    if (open.length) html += evSection('Noch offen', open, 'warn');
+  }
+  const sel = eventsOn(S.cal.sel).map((ev) => [ev, S.cal.sel, false]);
+  html += sel.length ? evSection(dayLabel(S.cal.sel), sel)
+    : '<section class="group"><h3>' + esc(dayLabel(S.cal.sel)) + '</h3><div class="empty slim"><p>Nichts geplant.</p></div></section>';
+  if (S.cal.sel === t) {
+    const next = [];
+    for (let d = addDays(t, 1); d <= addDays(t, 7); d = addDays(d, 1)) eventsOn(d).forEach((ev) => next.push([ev, d, true]));
+    if (next.length) html += evSection('Nächste 7 Tage', next);
+  }
+  if (!S.events.length) {
+    html += '<div class="empty"><h2>Noch keine Termine</h2><p>Trag ein, wann ihr einkauft, putzt oder der Müll rausmuss. Wiederkehrendes wie „jeden Sonntag Bad putzen“ trägst du einmal ein.</p></div>';
+  }
+  body.innerHTML = html;
+}
+
+function renderCalBadge() {
+  const t = today();
+  let n = 0;
+  S.events.forEach((ev) => { if (occursOn(ev, t) && !isDone(ev, t)) n++; });
+  const b = $('#calBadge');
+  b.hidden = !n; b.textContent = n;
+}
+
+function findEvent(id) { return S.events.find((e) => e.id === id) || null; }
+
+function toggleEvent(ev, iso) {
+  const done = !isDone(ev, iso);
+  write(() => S.store.update(evColl(ev), ev.id, { ['done.' + iso]: done ? S.me.uid : null, updatedAt: Date.now() }));
+}
+
+/* Edit window. S.evEdit = {id, day, kind, vis, days} while it is open. */
+function setPressed(sel, attr, val) {
+  document.querySelectorAll(sel).forEach((b) => b.setAttribute('aria-pressed', String(b.getAttribute(attr) === String(val))));
+}
+function evFormRepeat() {
+  const freq = $('#evFreq').value;
+  return {
+    freq,
+    interval: Math.min(52, Math.max(1, parseInt($('#evInterval').value, 10) || 1)),
+    days: freq === 'weekly' ? Array.from(S.evEdit.days).sort() : [],
+    until: freq !== 'none' ? $('#evUntil').value : ''
+  };
+}
+function updateEvForm() {
+  const f = S.evEdit;
+  const freq = $('#evFreq').value;
+  setPressed('[data-kind]', 'data-kind', f.kind);
+  setPressed('[data-evvis]', 'data-evvis', f.vis);
+  document.querySelectorAll('[data-wd]').forEach((b) => b.setAttribute('aria-pressed', String(f.days.has(+b.getAttribute('data-wd')))));
+  $('#evIntervalRow').hidden = freq === 'none';
+  $('#evIntervalLbl').textContent = { daily: 'Alle … Tage', weekly: 'Alle … Wochen', monthly: 'Alle … Monate' }[freq] || '';
+  $('#evDaysRow').hidden = freq !== 'weekly';
+  $('#evUntilRow').hidden = freq === 'none';
+  $('#evListRow').hidden = f.kind !== 'einkauf';
+  const date = $('#evDate').value;
+  $('#evRepeatText').textContent = date && freq !== 'none' ? describeRepeat({ date, repeat: evFormRepeat() }) : '';
+}
+function openEvent(ev, day) {
+  if (!S.canWrite) return;
+  const r = (ev && ev.repeat) || { freq: 'none', interval: 1, days: [], until: '' };
+  const date = ev ? ev.date : day;
+  S.evEdit = {
+    id: ev ? ev.id : null, day, kind: ev ? kindOf(ev) : 'sonst', vis: ev && ev._priv ? 'private' : 'shared',
+    days: new Set(r.days && r.days.length ? r.days : [isoWeekday(date)])
+  };
+  $('#evTitleH').textContent = ev ? 'Termin bearbeiten' : 'Neuer Termin';
+  $('#evPresets').hidden = Boolean(ev);
+  $('#evTitle').value = ev ? ev.title : '';
+  $('#evDate').value = date;
+  $('#evTime').value = ev ? ev.time || '' : '';
+  $('#evFreq').value = r.freq || 'none';
+  $('#evInterval').value = r.interval || 1;
+  $('#evUntil').value = r.until || '';
+  $('#evList').innerHTML = '<option value="">Keine</option>' + S.lists.map((l) => '<option value="' + esc(l.id) + '"' + (ev && ev.listId === l.id ? ' selected' : '') + '>' + esc(l.name) + (l._priv ? ' (privat)' : '') + '</option>').join('');
+  $('#evRemind').checked = ev ? ev.remind !== false : true;
+  $('#evAudit').innerHTML = ev && ev.createdBy ? '<div>' + avatar(ev.createdBy, 'av sm') + '<span>Eingetragen von ' + esc(person(ev.createdBy).name) + '</span></div>' : '';
+  const recurring = ev && r.freq && r.freq !== 'none';
+  $('#evSkipRow').hidden = !recurring;
+  if (recurring) $('#evSkip').textContent = 'Nur ' + dayShort.format(parseIso(day)) + ' auslassen';
+  $('#evDelete').hidden = !ev;
+  $('#evDelete').textContent = recurring ? 'Serie löschen' : 'Löschen';
+  updateEvForm();
+  $('#backdrop').hidden = false;
+  $('#evSheet').hidden = false;
+  if (!ev) setTimeout(() => $('#evTitle').focus(), 50);
+}
+function closeEvent() {
+  S.evEdit = null;
+  $('#evSheet').hidden = true;
+  if ($('#sheet').hidden && $('#newListSheet').hidden) $('#backdrop').hidden = true;
+  const del = $('#evDelete');
+  if (del.classList.contains('armed')) { del.classList.remove('armed'); del.textContent = del.dataset.label; }
+}
+function saveEvent() {
+  const f = S.evEdit;
+  const title = $('#evTitle').value.trim().slice(0, 60);
+  const date = $('#evDate').value;
+  if (!title) { toast('Was steht an? Gib einen Titel ein.'); $('#evTitle').focus(); return; }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { toast('Bitte ein Datum wählen.'); return; }
+  const repeat = evFormRepeat();
+  if (repeat.freq === 'weekly' && !repeat.days.length) { toast('Wähle mindestens einen Wochentag.'); return; }
+  if (repeat.until && repeat.until < date) { toast('Das Enddatum liegt vor dem ersten Termin.'); return; }
+  const data = {
+    title, kind: f.kind, date, time: $('#evTime').value || '', repeat,
+    remind: $('#evRemind').checked, listId: f.kind === 'einkauf' ? $('#evList').value : '', updatedAt: Date.now()
+  };
+  const toPriv = f.vis === 'private';
+  const old = f.id ? findEvent(f.id) : null;
+  closeEvent();
+  if (!old) {
+    const full = Object.assign(data, { done: {}, skip: {}, createdBy: S.me.uid, createdAt: Date.now() });
+    write(() => S.store.set(toPriv ? privColl('events') : 'events', S.store.newId('events'), full));
+    S.cal.sel = date; S.cal.month = date.slice(0, 7);
+    toast(toPriv ? 'Privaten Termin eingetragen.' : 'Termin eingetragen.');
+  } else if (toPriv !== Boolean(old._priv)) {
+    // Between shared and private the entry changes storage, like list items.
+    const full = Object.assign({}, old, data);
+    delete full.id; delete full._priv;
+    write(() => S.store.batch([
+      { op: 'delete', coll: evColl(old), id: old.id },
+      { op: 'set', coll: toPriv ? privColl('events') : 'events', id: old.id, data: full }
+    ]));
+  } else {
+    write(() => S.store.update(evColl(old), old.id, data));
+  }
+  render();
+}
+
+/* ---------- Reminders (Web Push) ---------- */
+
+function pushSupported() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
+function iosNeedsInstall() { return /iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.standalone; }
+function b64ToBytes(b64) {
+  const pad = '='.repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+async function sha256hex(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+async function currentSub() {
+  if (!pushSupported()) return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+async function refreshPush() {
+  const sub = await currentSub().catch(() => null);
+  const on = Boolean(sub) && Notification.permission === 'granted';
+  if (on !== S.pushOn) { S.pushOn = on; render(); }
+}
+function renderPushCard() {
+  const key = S.push && S.push.publicKey;
+  let status, btns = '';
+  if (S.store && S.store.isDemo) status = 'In der Demo nicht verfügbar.';
+  else if (iosNeedsInstall()) status = 'Auf dem iPhone gibt es Erinnerungen nur in der installierten App: in Safari über Teilen → „Zum Home-Bildschirm“ installieren und die App von dort öffnen.';
+  else if (!pushSupported()) status = 'Dieser Browser kann keine Benachrichtigungen anzeigen.';
+  else if (!key) status = 'Der Erinnerungsdienst ist noch nicht eingerichtet.' + (S.isAdmin ? ' Die Schritte stehen in der README unter „Erinnerungen einrichten“.' : ' Das erledigt der Admin.');
+  else if (Notification.permission === 'denied') status = 'Benachrichtigungen sind für diese App blockiert. Erlaube sie in den Einstellungen des Handys und tippe dann hier noch einmal.';
+  else if (S.pushOn) {
+    status = '<b>Auf diesem Gerät eingeschaltet.</b>';
+    btns = '<div class="row" style="justify-content:flex-start"><button class="btn" type="button" data-act="push-test">Probe anzeigen</button><button class="btn danger" type="button" data-act="push-off">Ausschalten</button></div>';
+  } else {
+    status = 'Auf diesem Gerät ausgeschaltet.';
+    btns = '<div><button class="btn primary" type="button" data-act="push-on">Erinnerungen einschalten</button></div>';
+  }
+  if (!S.canWrite) btns = '';
+  return '<div class="card"><h2>Erinnerungen</h2><p class="status" style="margin:0">Für Termine mit „Erinnern“: am Vortag ab 18 Uhr und am Tag selbst ab 7 Uhr. Gilt pro Gerät.</p>' +
+    '<p class="status" style="margin:0">' + status + '</p>' + btns + '</div>';
+}
+async function enablePush() {
+  const key = S.push && S.push.publicKey;
+  if (!key) return;
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') { toast('Ohne Erlaubnis kann die App nicht erinnern.'); render(); return; }
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    const want = b64ToBytes(key);
+    if (sub && sub.options && sub.options.applicationServerKey) {
+      const have = new Uint8Array(sub.options.applicationServerKey);
+      if (have.length !== want.length || have.some((b, i) => b !== want[i])) { await sub.unsubscribe(); sub = null; }
+    }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: want });
+    const j = sub.toJSON();
+    const id = (await sha256hex(j.endpoint)).slice(0, 40);
+    const ok = await write(() => S.store.set(privColl('devices'), id, { endpoint: j.endpoint, keys: j.keys, ua: navigator.userAgent.slice(0, 200), createdAt: Date.now() }));
+    if (ok) toast('Erinnerungen sind auf diesem Gerät eingeschaltet.');
+  } catch (e) {
+    console.warn(e);
+    toast('Einschalten hat nicht geklappt. Bitte nochmal versuchen.');
+  }
+  refreshPush();
+}
+async function disablePush() {
+  const sub = await currentSub().catch(() => null);
+  if (sub) {
+    const id = (await sha256hex(sub.endpoint)).slice(0, 40);
+    await sub.unsubscribe().catch(() => { });
+    write(() => S.store.remove(privColl('devices'), id));
+  }
+  toast('Erinnerungen auf diesem Gerät ausgeschaltet.');
+  refreshPush();
+}
+async function testPush() {
+  const reg = await navigator.serviceWorker.getRegistration();
+  if (!reg) return;
+  const t = today();
+  const evs = eventsOn(addDays(t, 1));
+  reg.showNotification(evs.length ? 'Morgen: ' + (evs.length === 1 ? evs[0].title : evs.length + ' Termine') : 'Einkaufszettel', {
+    body: evs.length ? evs.map((e) => e.title).join(' · ') : 'So sieht eine Erinnerung aus.',
+    icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'probe', data: { url: './#kalender' }
+  });
 }
 
 /* ---------- Offers import ---------- */
@@ -807,6 +1103,53 @@ document.addEventListener('click', (e) => {
     });
     return;
   }
+  if (t.hasAttribute('data-cal-day')) {
+    S.cal.sel = t.getAttribute('data-cal-day');
+    S.cal.month = S.cal.sel.slice(0, 7);
+    render();
+    return;
+  }
+  if (t.hasAttribute('data-cal-nav')) {
+    const [cy, cm] = S.cal.month.split('-').map(Number);
+    const d = new Date(cy, cm - 1 + Number(t.getAttribute('data-cal-nav')), 1, 12);
+    S.cal.month = isoOf(d).slice(0, 7);
+    render();
+    return;
+  }
+  if (act === 'cal-today') { S.cal.sel = today(); S.cal.month = S.cal.sel.slice(0, 7); render(); return; }
+  if (act === 'ev-new') { openEvent(null, S.cal.sel < today() ? today() : S.cal.sel); return; }
+  const evRowEl = t.closest('.evrow');
+  if (evRowEl && (act === 'ev-toggle' || act === 'ev-edit')) {
+    const ev = findEvent(evRowEl.getAttribute('data-ev'));
+    if (!ev) return;
+    if (act === 'ev-toggle') { if (S.canWrite) toggleEvent(ev, evRowEl.getAttribute('data-day')); }
+    else openEvent(ev, evRowEl.getAttribute('data-day'));
+    return;
+  }
+  if (t.hasAttribute('data-open-list')) {
+    S.listId = t.getAttribute('data-open-list');
+    try { localStorage.setItem('ez-list', S.listId); } catch (err) { }
+    setView('list');
+    return;
+  }
+  if (t.hasAttribute('data-preset') && S.evEdit) {
+    const [title, kind] = t.getAttribute('data-preset').split('|');
+    $('#evTitle').value = title;
+    S.evEdit.kind = kind;
+    updateEvForm();
+    return;
+  }
+  if (t.hasAttribute('data-kind') && S.evEdit) { S.evEdit.kind = t.getAttribute('data-kind'); updateEvForm(); return; }
+  if (t.hasAttribute('data-evvis') && S.evEdit) { S.evEdit.vis = t.getAttribute('data-evvis'); updateEvForm(); return; }
+  if (t.hasAttribute('data-wd') && S.evEdit) {
+    const wd = +t.getAttribute('data-wd');
+    if (S.evEdit.days.has(wd)) S.evEdit.days.delete(wd); else S.evEdit.days.add(wd);
+    updateEvForm();
+    return;
+  }
+  if (act === 'push-on') { enablePush(); return; }
+  if (act === 'push-off') { disablePush(); return; }
+  if (act === 'push-test') { testPush(); return; }
   if (act === 'import-save') { saveImport(); return; }
   if (act === 'import-cancel') { S.importPreview = null; renderImportPreview(); return; }
   if (act === 'clear-history') {
@@ -857,12 +1200,38 @@ $('#settingsBody').addEventListener('focusout', () => {
 });
 
 $('#eSave').addEventListener('click', saveSheet);
+$('#evSave').addEventListener('click', saveEvent);
+$('#evCancel').addEventListener('click', closeEvent);
+$('#evSheet').addEventListener('input', () => { if (S.evEdit) updateEvForm(); });
+$('#evSheet').addEventListener('change', (e) => {
+  if (!S.evEdit) return;
+  // A new weekly entry follows the chosen start day until days are picked by hand.
+  if (e.target.id === 'evDate' && $('#evDate').value && S.evEdit.days.size <= 1) S.evEdit.days = new Set([isoWeekday($('#evDate').value)]);
+  updateEvForm();
+});
+$('#evDelete').addEventListener('click', () => {
+  const f = S.evEdit;
+  const ev = f && findEvent(f.id);
+  if (!ev) return;
+  arm($('#evDelete'), 'Wirklich löschen?', () => {
+    closeEvent();
+    write(() => S.store.remove(evColl(ev), ev.id)).then((ok) => { if (ok) toast('„' + ev.title + '“ gelöscht.'); });
+  });
+});
+$('#evSkip').addEventListener('click', () => {
+  const f = S.evEdit;
+  const ev = f && findEvent(f.id);
+  if (!ev) return;
+  closeEvent();
+  write(() => S.store.update(evColl(ev), ev.id, { ['skip.' + f.day]: true, updatedAt: Date.now() }))
+    .then((ok) => { if (ok) toast('Am ' + dayShort.format(parseIso(f.day)) + ' ausgelassen.'); });
+});
 $('#nlCancel').addEventListener('click', closeNewList);
 $('#nlCreate').addEventListener('click', submitNewList);
 $('#nlName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitNewList(); } });
 document.querySelectorAll('[data-vis]').forEach((b) => b.addEventListener('click', () => { if (!b.disabled) setNewListVis(b.getAttribute('data-vis')); }));
 $('#eCancel').addEventListener('click', closeSheet);
-$('#backdrop').addEventListener('click', () => { closeSheet(); closeNewList(); });
+$('#backdrop').addEventListener('click', () => { closeSheet(); closeNewList(); closeEvent(); });
 $('#eDelete').addEventListener('click', () => {
   const id = S.editing;
   arm($('#eDelete'), 'Wirklich löschen?', () => {
@@ -875,6 +1244,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (S.editing) closeSheet();
   if (!$('#newListSheet').hidden) closeNewList();
+  if (S.evEdit) closeEvent();
 });
 
 $('#flyerRead').addEventListener('click', readFlyer);
@@ -1037,6 +1407,16 @@ function subscribe() {
     S.priv.lists = docs.map((d) => Object.assign(d, { _priv: true }));
     mergeData(); pickList(); render();
   }, onErr));
+  const eventsChanged = () => {
+    mergeData(); render();
+    if (S.evEdit && S.evEdit.id && !findEvent(S.evEdit.id)) { closeEvent(); toast('Der Termin wurde gerade gelöscht.'); }
+  };
+  S.unsubs.push(S.store.listen('events', (docs) => { S.shared.events = docs; eventsChanged(); }, onErr));
+  S.unsubs.push(S.store.listen(privColl('events'), (docs) => {
+    S.priv.events = docs.map((d) => Object.assign(d, { _priv: true }));
+    eventsChanged();
+  }, onErr));
+  S.unsubs.push(S.store.listenDoc('config', 'push', (d) => { S.push = d; render(); }, onErr));
   S.unsubs.push(S.store.listen(privColl('items'), (docs) => {
     S.priv.items = docs.map((d) => Object.assign(d, { _priv: true }));
     itemsChanged();
@@ -1069,7 +1449,7 @@ function subscribe() {
 function stopApp() {
   S.unsubs.forEach((u) => { try { u(); } catch (e) { } });
   S.unsubs = [];
-  Object.assign(S, { started: false, loaded: false, canWrite: true, isAdmin: false, access: { emails: [] }, live: false, lists: [], items: [], shared: { lists: [], items: [] }, priv: { lists: [], items: [] }, history: [], offers: [], members: {}, offersMeta: null });
+  Object.assign(S, { started: false, loaded: false, canWrite: true, isAdmin: false, access: { emails: [] }, live: false, lists: [], items: [], shared: { lists: [], items: [], events: [] }, priv: { lists: [], items: [], events: [] }, events: [], push: null, pushOn: false, history: [], offers: [], members: {}, offersMeta: null });
 }
 
 async function isAdminEmail(email) {
@@ -1103,7 +1483,19 @@ function onUser(u) {
     const t = p && p.theme;
     if (t && t !== loadTheme()) { applyTheme(t); try { localStorage.setItem('ez-theme', t); } catch (e) { } }
   }, () => { });
-  setView('list');
+  setView(location.hash === '#kalender' ? 'calendar' : 'list');
+  refreshPush();
+}
+
+function openFromLink(url) {
+  if (String(url).indexOf('#kalender') >= 0 && S.started) {
+    S.cal.sel = today(); S.cal.month = S.cal.sel.slice(0, 7);
+    setView('calendar');
+  }
+}
+window.addEventListener('hashchange', () => openFromLink(location.hash));
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.type === 'open') openFromLink(e.data.url); });
 }
 
 async function boot() {

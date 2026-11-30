@@ -17,7 +17,8 @@ die gerade irgendwo im Angebot sind, bekommen ein gelbes Preisschild.
 | `core.js` | Reine Logik: Eingaben verstehen, Gänge zuordnen, Angebote zuordnen |
 | `store.js` | Firebase (Login + Firestore) oder Demo-Speicher |
 | `config.js` | Firebase-Zugangsdaten dieses Haushalts |
-| `firestore.rules` | Wer lesen und schreiben darf (nur die zwei E-Mail-Adressen) |
+| `firestore.rules` | Wer lesen und schreiben darf |
+| `server/notify.mjs` | Erinnerungsdienst (läuft stündlich in GitHub Actions) |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Installation als App |
 | `vendor/` | Firebase 12.19.0 und Anthropic SDK 0.133.0, gebündelt mit esbuild |
 | `claude-artifact.html` | Frühere Fassung als Claude-Artifact |
@@ -57,6 +58,62 @@ Jede Person kann außerdem **private Listen** anlegen („+ Liste“ → „Nur 
 Sie liegen unter `households/main/private/<Konto-ID>/` und sind nur für diese
 Person lesbar, auch nicht für den Admin. Artikel aus privaten Listen fließen
 nicht in die gemeinsamen Vorschläge ein.
+
+## Kalender
+
+Im Reiter **Kalender** stehen Einkäufe, Putzen, Müll und alles andere.
+Einträge lassen sich für jeden Tag einzeln abhaken („erledigt von …“) und
+wiederholen: täglich, wöchentlich an bestimmten Tagen (z. B. „jeden Sonntag“
+oder „alle 2 Wochen dienstags“) oder monatlich, auf Wunsch mit Enddatum.
+Einzelne Tage einer Serie lassen sich auslassen. Ein Einkaufs-Termin kann auf
+eine Einkaufsliste verweisen. Termine sind gemeinsam oder privat („Nur ich“),
+wie Listen.
+
+Daten: `households/main/events/<id>` (gemeinsam) und
+`households/main/private/<Konto-ID>/events/<id>` (privat). Erledigtes steht im
+Feld `done` als `{ "2026-12-06": "<Konto-ID>" }`, ausgelassene Tage in `skip`.
+Die Logik der Wiederholungen liegt in `core.js` (`occursOn`) und wird von App
+und Erinnerungsdienst gemeinsam benutzt.
+
+## Erinnerungen
+
+Für Termine mit „Erinnern“ kommt eine Benachrichtigung **am Vortag ab 18 Uhr**
+und **am Tag selbst ab 7 Uhr** (deutsche Zeit), auch bei geschlossener App.
+Jede Person schaltet das pro Gerät ein: Einstellungen → Erinnerungen. Auf dem
+iPhone geht das nur in der installierten App (ab iOS 16.4).
+
+So funktioniert es: Der Workflow `.github/workflows/einkaufsliste-erinnerungen.yml`
+startet stündlich `server/notify.mjs`. Das Skript liest die Termine mit einem
+Firebase-Dienstkonto, prüft, was fällig ist, und schickt Web-Push-Nachrichten
+an die registrierten Geräte. Jede Erinnerung geht höchstens einmal am Tag
+raus, auch wenn ein Lauf verspätet startet. GitHub-Zeitpläne können sich um
+einige Minuten bis zu einer Stunde verschieben. Das öffentliche Actions-Log
+enthält nur Zahlen, keine Termine.
+
+### Erinnerungen einrichten (einmalig, am Computer)
+
+1. **Schlüssel holen:** Firebase-Konsole → Zahnrad → *Projekteinstellungen* →
+   Reiter *Dienstkonten* → *Neuen privaten Schlüssel generieren*. Es wird eine
+   JSON-Datei heruntergeladen.
+2. **In GitHub hinterlegen:** Repository → *Settings* → *Secrets and variables*
+   → *Actions* → *New repository secret*. Name: `FIREBASE_SERVICE_ACCOUNT`,
+   Wert: der **gesamte Inhalt** der JSON-Datei. Danach die Datei löschen.
+3. **Actions freigeben:** Reiter *Actions* öffnen. Erscheint dort der Hinweis,
+   dass Workflows in diesem Fork nicht laufen, auf *I understand my workflows,
+   go ahead and enable them* klicken.
+4. **Einmal starten:** *Actions* → *Einkaufsliste – Erinnerungen* → *Run
+   workflow*. Der erste Lauf erzeugt die Schlüssel für Web-Push.
+5. **In der App einschalten:** Einstellungen → Erinnerungen → *Erinnerungen
+   einschalten* und die Nachfrage des Handys erlauben.
+6. **Testen:** *Run workflow* mit Haken bei *Testnachricht* schickt sofort eine
+   Nachricht an alle eingeschalteten Geräte.
+
+Der Schlüssel aus Schritt 1 erlaubt vollen Zugriff auf das Firebase-Projekt.
+Er gehört nur in das GitHub-Secret, nie in eine Datei im Repository.
+
+GitHub hält Zeitpläne in öffentlichen Repositories an, wenn dort 60 Tage lang
+nichts passiert. Vorher kommt eine E-Mail von GitHub; dann unter *Actions* den
+Workflow wieder einschalten.
 
 ## Angebote
 

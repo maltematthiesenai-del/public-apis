@@ -1,0 +1,12 @@
+{
+  "name": "einkaufsliste-erinnerungen",
+  "private": true,
+  "description": "Sends the calendar reminders of the Einkaufsliste app as Web Push messages.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node notify.mjs" },
+  "dependencies": {
+    "firebase-admin": "13.10.0",
+    "web-push": "3.6.7"
+  }
+}

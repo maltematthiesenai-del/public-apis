@@ -1,0 +1,46 @@
+# Calendar reminders for the Einkaufsliste app (einkaufsliste/server/notify.mjs).
+# Runs hourly; the script itself decides in Berlin time what is due
+# (from 07:00 "Heute", from 18:00 "Morgen") and sends each at most once a day.
+# Needs the repository secret FIREBASE_SERVICE_ACCOUNT, see einkaufsliste/README.md.
+name: Einkaufsliste – Erinnerungen
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      test:
+        description: 'Testnachricht an alle eingeschalteten Geräte senden'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: einkaufsliste-erinnerungen
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    if: github.repository == 'maltematthiesenai-del/public-apis'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: einkaufsliste
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: einkaufsliste/server/package-lock.json
+      - name: Abhängigkeiten
+        working-directory: einkaufsliste/server
+        run: npm ci --no-audit --no-fund
+      - name: Erinnerungen senden
+        working-directory: einkaufsliste/server
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          TEST_RUN: ${{ inputs.test && '--test' || '' }}
+        run: node notify.mjs $TEST_RUN
