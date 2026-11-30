@@ -6,7 +6,7 @@
 
    Bump CACHE whenever a file changes. */
 
-var CACHE = 'einkaufsliste-v4';
+var CACHE = 'einkaufsliste-v5';
 var NET_TIMEOUT = 3500;
 
 var ASSETS = [
