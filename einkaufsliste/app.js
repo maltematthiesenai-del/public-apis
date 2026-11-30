@@ -11,7 +11,7 @@ import {
 } from './core.js';
 
 // Shown under Einstellungen → App; bump together with CACHE in sw.js.
-const APP_VERSION = '2026-11-30.1';
+const APP_VERSION = '2026-11-30.2';
 const OFFER_MODEL = 'claude-opus-5-5';
 const PERSON_COLORS = ['#0B7A5C', '#B5527A', '#3D6FD8', '#C26A1B', '#7A55C7', '#1F8A9E'];
 
@@ -686,23 +686,37 @@ function toggleEvent(ev, iso) {
 function setPressed(sel, attr, val) {
   document.querySelectorAll(sel).forEach((b) => b.setAttribute('aria-pressed', String(b.getAttribute(attr) === String(val))));
 }
+// The "Wiederholen" choices map onto {freq, interval}; "custom" takes both
+// from "Alle [N] [Tage|Wochen|Monate]".
+const REPEAT_CHOICES = {
+  none: ['none', 1], daily: ['daily', 1], weekly: ['weekly', 1], w2: ['weekly', 2], w4: ['weekly', 4], monthly: ['monthly', 1]
+};
+function repeatChoice(r) {
+  const n = Math.max(1, parseInt(r && r.interval, 10) || 1);
+  const freq = (r && r.freq) || 'none';
+  const hit = Object.keys(REPEAT_CHOICES).find((k) => REPEAT_CHOICES[k][0] === freq && (freq === 'none' || REPEAT_CHOICES[k][1] === n));
+  return hit || 'custom';
+}
 function evFormRepeat() {
-  const freq = $('#evFreq').value;
+  const choice = $('#evFreq').value;
+  const [freq, interval] = choice === 'custom'
+    ? [$('#evUnit').value, Math.min(99, Math.max(1, parseInt($('#evInterval').value, 10) || 1))]
+    : REPEAT_CHOICES[choice];
   return {
     freq,
-    interval: Math.min(52, Math.max(1, parseInt($('#evInterval').value, 10) || 1)),
+    interval,
     days: freq === 'weekly' ? Array.from(S.evEdit.days).sort() : [],
     until: freq !== 'none' ? $('#evUntil').value : ''
   };
 }
 function updateEvForm() {
   const f = S.evEdit;
-  const freq = $('#evFreq').value;
+  const choice = $('#evFreq').value;
+  const freq = evFormRepeat().freq;
   setPressed('[data-kind]', 'data-kind', f.kind);
   setPressed('[data-evvis]', 'data-evvis', f.vis);
   document.querySelectorAll('[data-wd]').forEach((b) => b.setAttribute('aria-pressed', String(f.days.has(+b.getAttribute('data-wd')))));
-  $('#evIntervalRow').hidden = freq === 'none';
-  $('#evIntervalLbl').textContent = { daily: 'Alle … Tage', weekly: 'Alle … Wochen', monthly: 'Alle … Monate' }[freq] || '';
+  $('#evCustomRow').hidden = choice !== 'custom';
   $('#evDaysRow').hidden = freq !== 'weekly';
   $('#evUntilRow').hidden = freq === 'none';
   $('#evListRow').hidden = f.kind !== 'einkauf';
@@ -722,8 +736,10 @@ function openEvent(ev, day) {
   $('#evTitle').value = ev ? ev.title : '';
   $('#evDate').value = date;
   $('#evTime').value = ev ? ev.time || '' : '';
-  $('#evFreq').value = r.freq || 'none';
-  $('#evInterval').value = r.interval || 1;
+  const choice = repeatChoice(r);
+  $('#evFreq').value = choice;
+  $('#evInterval').value = choice === 'custom' ? Math.max(1, parseInt(r.interval, 10) || 1) : 8;
+  $('#evUnit').value = choice === 'custom' && r.freq !== 'none' ? r.freq : 'weekly';
   $('#evUntil').value = r.until || '';
   $('#evList').innerHTML = '<option value="">Keine</option>' + S.lists.map((l) => '<option value="' + esc(l.id) + '"' + (ev && ev.listId === l.id ? ' selected' : '') + '>' + esc(l.name) + (l._priv ? ' (privat)' : '') + '</option>').join('');
   $('#evRemind').checked = ev ? ev.remind !== false : true;

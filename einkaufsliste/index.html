@@ -259,16 +259,27 @@
       <div class="field"><label for="evDate">Datum</label><input id="evDate" type="date" required></div>
       <div class="field"><label for="evTime">Uhrzeit (optional)</label><input id="evTime" type="time"></div>
     </div>
-    <div class="grid2">
-      <div class="field"><label for="evFreq">Wiederholen</label>
-        <select id="evFreq">
-          <option value="none">Nie</option>
-          <option value="daily">Täglich</option>
-          <option value="weekly">Wöchentlich</option>
-          <option value="monthly">Monatlich</option>
+    <div class="field"><label for="evFreq">Wiederholen</label>
+      <select id="evFreq">
+        <option value="none">Nie</option>
+        <option value="daily">Jeden Tag</option>
+        <option value="weekly">Jede Woche</option>
+        <option value="w2">Alle 2 Wochen</option>
+        <option value="w4">Alle 4 Wochen</option>
+        <option value="monthly">Jeden Monat (gleiches Datum)</option>
+        <option value="custom">Individuell …</option>
+      </select>
+    </div>
+    <div class="field" id="evCustomRow">
+      <span class="lbl">Wiederholen alle</span>
+      <div class="customrep">
+        <input id="evInterval" type="number" min="1" max="99" inputmode="numeric" value="8" aria-label="Anzahl">
+        <select id="evUnit" aria-label="Einheit">
+          <option value="daily">Tage</option>
+          <option value="weekly" selected>Wochen</option>
+          <option value="monthly">Monate</option>
         </select>
       </div>
-      <div class="field" id="evIntervalRow"><label for="evInterval" id="evIntervalLbl">Alle … Wochen</label><input id="evInterval" type="number" min="1" max="52" inputmode="numeric" value="1"></div>
     </div>
     <div class="field" id="evDaysRow">
       <span class="lbl">An diesen Tagen</span>
